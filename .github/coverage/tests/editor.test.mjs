@@ -60,4 +60,24 @@ test('actual Kinframe editor keys and scrubs a pose, manages undo/redo, imports 
  let warned=false;win.handlers.beforeunload({preventDefault(){warned=true;}});assert.equal(warned,true);
  deny=false;approved=false;options[0].click();assert.equal(get('projectName').value,'Unsaved');
  approved=true;options[0].click();assert.match(get('status').textContent,/Preset loaded/);
+ // Slider keyboard events have no pointerdown, but Undo should restore the prior value.
+ change('joint','armR');
+ const originalAngle=get('angle').value;
+ change('angle','62','oninput');get('angle').onchange();
+ assert.equal(get('angle').value,'62');
+ click('undo');assert.equal(get('angle').value,originalAngle);
+ get('onion').checked=false;get('onion').onchange();
+ get('controls').checked=false;get('controls').onchange();
+ assert.doesNotMatch(viewport.innerHTML,/data-joint|opacity="\.12"/);
+ viewport.onpointerdown({target:{dataset:{}},pointerId:99});
+ assert.equal(viewport.capture,7,'the stage background does not begin a joint drag');
+ // Declining a valid import must preserve the edited project.
+ change('projectName','Keep this motion');approved=false;
+ await file(JSON.stringify({...savedFile,name:'Discarded copy'}));
+ assert.equal(get('projectName').value,'Keep this motion');
+ assert.equal(JSON.parse(saved).name,'Keep this motion');
+ approved=true;const downloadCount=downloads.length;
+ shortcut('s',{ctrlKey:true});assert.equal(downloads.length,downloadCount+1);
+ warned=false;win.handlers.beforeunload({preventDefault(){warned=true;}});assert.equal(warned,false);
+
 });
