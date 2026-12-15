@@ -1,24 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {createEditorFixture,Elem} from './editor-fixture.mjs';
 import {preset,rig} from '../../../src/model.js';
 const downloads=[];
-class Elem{
- handlers={};dataset={};attrs={};checked=false;tagName='BODY';open=false;
- classList={toggle:(k,v)=>this[k]=v};
- setAttribute(k,v){this.attrs[k]=v;}
- addEventListener(k,f){this.handlers[k]=f;}
- click(){if(this.tagName==='A')downloads.push({name:this.download,url:this.href});return this.onclick?.();}
- showModal(){this.open=true;}
- close(){this.open=false;}
- getScreenCTM(){return {inverse(){return {};}};}
- setPointerCapture(id){this.capture=id;}
-}
-const html=readFileSync('index.html','utf8'), elements=new Map(Array.from(html.matchAll(/<([a-z]+)[^<>]*?\bid="([^"]+)"[^<>]*>/gi),m=>['#'+m[2],Object.assign(new Elem(),{tagName:m[1].toUpperCase()})]));
-const get=id=>{assert.ok(elements.has('#'+id),id);return elements.get('#'+id);};
-const options=Array.from(html.matchAll(/data-preset="([^"]+)"/g),m=>Object.assign(new Elem(),{dataset:{preset:m[1]}}));
-Object.assign(get('onion'),{checked:true});Object.assign(get('controls'),{checked:true});
-const doc={activeElement:new Elem(),querySelector:s=>elements.get(s),querySelectorAll:s=>s==='[data-preset]'?options:[],createElement:t=>Object.assign(new Elem(),{tagName:t.toUpperCase()})};
+const {get,options,doc}=createEditorFixture(downloads);
 const win=new Elem(), raf=new Map();let now=0, seq=0, approved=false, deny=false, writes=0;
 let saved=JSON.stringify({...preset(),name:'Resident motion',view:'left'});
 Object.assign(globalThis,{document:doc,window:win,confirm:()=>approved,localStorage:{getItem:()=>saved,setItem:(key,value)=>{assert.equal(key,'kata-kinframe-v1');if(deny)throw Error('quota');saved=value;writes++;}},requestAnimationFrame:fn=>{raf.set(++seq,fn);return seq;},cancelAnimationFrame:id=>raf.delete(id),DOMPoint:class{constructor(x,y){Object.assign(this,{x,y});}matrixTransform(){return this;}}});
@@ -31,6 +16,15 @@ test('actual Kinframe editor keys and scrubs a pose, manages undo/redo, imports 
  await import('../../../src/app.js');
  assert.equal(get('projectName').value,'Resident motion');assert.equal(get('stageView').textContent,'LEFT PROFILE');
  assert.match(get('viewport').innerHTML,/opacity="\.12"/);assert.match(get('viewport').innerHTML,/data-joint/);
+ shortcut('z',{ctrlKey:true});shortcut('z',{ctrlKey:true,shiftKey:true});
+ assert.equal(get('projectName').value,'Resident motion');
+ doc.activeElement.tagName='INPUT';
+ shortcut('ArrowRight');assert.equal(get('frameNumber').textContent,'000');
+ doc.activeElement.tagName='BODY';
+ let prevented=false;shortcut('x',{preventDefault(){prevented=true;}});
+ assert.equal(prevented,false);
+ get('keyTrack').onclick({target:{dataset:{}}});
+ assert.equal(get('frameNumber').textContent,'000');
  const before=JSON.parse(saved);change('scrubber',5,'oninput');change('joint','armR');get('angle').onpointerdown();change('angle',73,'oninput');get('angle').onchange();
  assert.match(get('poseState').textContent,/Preview/);assert.equal(JSON.parse(saved).name,before.name);
  shortcut('k');assert.match(get('status').textContent,/frame 5/);assert.equal(JSON.parse(saved).keys.find(k=>k.frame===5).pose.armR,73);
@@ -41,7 +35,10 @@ test('actual Kinframe editor keys and scrubs a pose, manages undo/redo, imports 
  get('keyTrack').onclick({target:{dataset:{frame:'0'}}});
  assert.equal(get('frameNumber').textContent,'000');shortcut('ArrowRight');assert.equal(get('frameNumber').textContent,'001');shortcut('ArrowLeft');
  shortcut(' ',{code:'Space'});assert.equal(get('play').attrs['aria-label'],'Pause animation');
- tick();assert.notEqual(get('frameNumber').textContent,'000');click('play');assert.equal(raf.size,0);
+ tick();assert.notEqual(get('frameNumber').textContent,'000');
+ const stale=[...raf.values()][0], pausedFrame=get('frameNumber').textContent;
+ click('play');assert.equal(raf.size,0);
+ stale(now+500);assert.equal(get('frameNumber').textContent,pausedFrame);assert.equal(raf.size,0);
  click('first');click('last');assert.equal(Number(get('frameNumber').textContent),before.duration);
  click('help');shortcut('ArrowLeft');assert.equal(Number(get('frameNumber').textContent),before.duration);click('closeHelp');
  click('export');assert.match(downloads.at(-1).name,/\.svg$/);const svg=await (await fetch(downloads.at(-1).url)).text();assert.match(svg,/^<svg/);assert.doesNotMatch(svg,/data-joint|opacity="\.12"/);
@@ -52,6 +49,7 @@ test('actual Kinframe editor keys and scrubs a pose, manages undo/redo, imports 
  click('save');assert.equal(downloads.length,1);approved=true;click('save');
  assert.equal(downloads.at(-1).name,'kinframe-project.kinframe');const savedFile=await (await fetch(downloads.at(-1).url)).json();assert.equal(savedFile.keys[0].pose.armR,Number(get('angle').value));
  const file=async(text,size=text.length)=>get('file').onchange({target:{files:[{size,text:async()=>text}]}});
+ await get('file').onchange({target:{files:[]}});
  await file('{');assert.match(get('status').textContent,/Could not open/);await file('{}',1000001);assert.match(get('status').textContent,/1 MB/);
  await file(JSON.stringify({...savedFile,view:'right',name:'Opened copy'}));assert.equal(get('stageView').textContent,'RIGHT PROFILE');assert.equal(get('projectName').value,'Opened copy');
  change('projectName','   ');assert.equal(JSON.parse(saved).name,'Untitled motion');
@@ -79,5 +77,17 @@ test('actual Kinframe editor keys and scrubs a pose, manages undo/redo, imports 
  approved=true;const downloadCount=downloads.length;
  shortcut('s',{ctrlKey:true});assert.equal(downloads.length,downloadCount+1);
  warned=false;win.handlers.beforeunload({preventDefault(){warned=true;}});assert.equal(warned,false);
+ const single={...savedFile,view:'front',keys:[{...savedFile.keys[0],frame:10}]};
+ approved=false;
+ await file(JSON.stringify(single));
+ assert.equal(get('stageView').textContent,'FRONT STAGE');
+ assert.equal(get('easing').value,'smooth');
+ assert.equal(get('deleteKey').disabled,true);
+ const unchanged=writes;
+ change('easing','hold');assert.equal(writes,unchanged);
+ for(let i=0;i<52;i++)change('projectName','Revision '+i);
+ for(let i=0;i<50;i++)click('undo');
+ assert.equal(get('projectName').value,'Revision 1');
+ assert.equal(get('undo').disabled,true);
 
 });

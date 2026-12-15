@@ -62,3 +62,21 @@ test('loop duration never inserts an extra closing-frame pause',()=>{
  assert.equal(advanceFrame(96,0.5/24,24,96),0.5);
  assert.equal(advanceFrame(6,-1,24,96),6);
 });
+
+
+test('an empty timeline samples a fresh neutral pose',async()=>{
+ const {NEUTRAL,pose,sample}=await import('../src/model.js');
+ const neutral=pose();
+ assert.deepEqual(neutral,NEUTRAL);
+ assert.deepEqual(sample([],12),NEUTRAL);
+ neutral.armR=140;
+ assert.deepEqual(sample([],12),NEUTRAL);
+});
+
+test('invalid project names and timeline settings cannot be imported',async()=>{
+ const {preset,validate}=await import('../src/model.js');
+ for(const name of [null,'x'.repeat(101)])assert.throws(()=>validate({...preset(),name}),/Invalid project name/);
+ for(const patch of [{duration:24.5},{duration:23},{duration:241},{fps:25}]){
+  assert.throws(()=>validate({...preset(),...patch}),/Invalid timeline settings/);
+ }
+});
